@@ -1,0 +1,7 @@
+/layer.exe
+/onionite.exe
+/*.exe
+/re/
+/.cursor/
+*.test
+.DS_Store
