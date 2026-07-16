@@ -70,27 +70,10 @@ func (d *Device) ApplyTFTFrame(slot int, rgb565 []byte) error {
 	}
 	header := make([]byte, PayloadMax)
 	header[0] = byte(slot)
-	if err := d.BeginWrite(); err != nil {
-		return err
+	if err := d.writeSessionWithHeader(cmdTFT, header, PayloadMax, rgb565); err != nil {
+		return fmt.Errorf("TFT upload: %w", err)
 	}
-	if err := d.StartSetting(cmdTFT, uint16(len(header)), 0, header); err != nil {
-		_ = d.EndWrite()
-		return fmt.Errorf("TFT header: %w", err)
-	}
-	for off := 0; off < len(rgb565); {
-		n := PayloadMax
-		if off+n > len(rgb565) {
-			n = len(rgb565) - off
-		}
-		chunk := make([]byte, PayloadMax)
-		copy(chunk, rgb565[off:off+n])
-		if err := d.StartSetting(cmdTFT, uint16(n), uint16(off+PayloadMax), chunk); err != nil {
-			_ = d.EndWrite()
-			return fmt.Errorf("TFT chunk @%d: %w", off, err)
-		}
-		off += n
-	}
-	return d.EndWrite()
+	return nil
 }
 
 // SolidTFT returns a solid-color RGB565 frame.

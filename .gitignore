@@ -1,7 +1,12 @@
 /layer.exe
 /onionite.exe
 /*.exe
+/*.exe~
+/layer-panic.log
+/*.err
+/*.out
 /re/
 /.cursor/
+/CONTEXT.md
 *.test
 .DS_Store

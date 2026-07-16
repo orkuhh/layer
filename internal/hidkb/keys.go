@@ -149,7 +149,7 @@ func (d *Device) ApplyKeyBindings(bindings []KeyBinding, snap []SnapTapPair) err
 	if len(snap) > 0 {
 		CoverSnapTap(data, snap)
 	}
-	return d.WriteChunks(CmdWriteKeys, data)
+	return d.writeSession(CmdWriteKeys, data)
 }
 
 // ApplyFNBindings writes the FN layer.
@@ -158,7 +158,7 @@ func (d *Device) ApplyFNBindings(bindings []KeyBinding) error {
 	if len(data) == 0 {
 		return fmt.Errorf("empty FN bindings")
 	}
-	return d.WriteChunks(CmdWriteFN, data)
+	return d.writeSession(CmdWriteFN, data)
 }
 
 // MacroToData encodes a macro the way Web Lab MacroToData does.
@@ -220,5 +220,5 @@ func (d *Device) ApplyMacros(macros []Macro) error {
 	for _, b := range bodies {
 		payload = append(payload, b...)
 	}
-	return d.WriteChunks(CmdWriteMacro, payload)
+	return d.writeSession(CmdWriteMacro, payload)
 }

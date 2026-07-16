@@ -13,17 +13,17 @@ func (d *Device) ChangeProfile(idx ProfileIndex) error {
 	buf := make([]byte, FeatureReportDataSize)
 	buf[0] = 1
 	buf[1] = byte(idx + 1)
-	return d.SendRawFeature(buf)
+	return d.sendRawFeature(buf)
 }
 
 // ReadCommand issues command 16 (init/read) as a smoke test.
 func (d *Device) ReadCommand() error {
-	return d.StartSetting(CmdRead, PayloadMax, 0, nil)
+	return d.startSetting(CmdRead, PayloadMax, 0, nil)
 }
 
 // RequestLightingRead issues command 18 before a feature get (when supported).
 func (d *Device) RequestLightingRead() error {
-	return d.StartSetting(CmdReadLight, 1, 0, nil)
+	return d.startSetting(CmdReadLight, 1, 0, nil)
 }
 
 // GetProfileData requests profile bytes (Web Lab getProfleData: Buffer[1]=130, Buffer[2]=profile+1).
@@ -37,15 +37,5 @@ func (d *Device) GetProfileData(idx ProfileIndex) ([]byte, error) {
 		return nil, err
 	}
 	d.sleep()
-	out := make([]byte, 1+FeatureReportDataSize)
-	out[0] = d.reportID
-	n, err := d.dev.GetFeatureReport(out)
-	if err != nil {
-		return nil, err
-	}
-	if n < 1 {
-		return nil, fmt.Errorf("empty profile report")
-	}
-	// Strip report ID; return data bytes (Web Lab W[1..]).
-	return out[1:n], nil
+	return d.getFeature(FeatureReportDataSize)
 }

@@ -10,7 +10,7 @@ import (
 
 // Device is an open Onionite control interface.
 type Device struct {
-	dev      *hid.Device
+	tr       transport
 	mu       sync.Mutex
 	delay    time.Duration
 	path     string
@@ -32,6 +32,16 @@ type Info struct {
 
 func init() {
 	_ = hid.Init()
+}
+
+func newDevice(tr transport, meta Info, path string) *Device {
+	return &Device{
+		tr:       tr,
+		delay:    35 * time.Millisecond,
+		path:     path,
+		info:     meta,
+		reportID: 7,
+	}
 }
 
 // List returns all matching Onionite HID interfaces.
@@ -87,13 +97,7 @@ func OpenControl() (*Device, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	return &Device{
-		dev:      dev,
-		delay:    35 * time.Millisecond,
-		path:     path,
-		info:     meta,
-		reportID: 7,
-	}, nil
+	return newDevice(newHIDTransport(dev), meta, path), nil
 }
 
 // OpenPath opens a specific HID path.
@@ -102,18 +106,18 @@ func OpenPath(path string) (*Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Device{dev: dev, delay: 35 * time.Millisecond, path: path, reportID: 7}, nil
+	return newDevice(newHIDTransport(dev), Info{Path: path}, path), nil
 }
 
 // Close releases the device.
 func (d *Device) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.dev == nil {
+	if d.tr == nil {
 		return nil
 	}
-	err := d.dev.Close()
-	d.dev = nil
+	err := d.tr.Close()
+	d.tr = nil
 	return err
 }
 
@@ -128,18 +132,28 @@ func (d *Device) Path() string {
 }
 
 func (d *Device) sleep() {
-	time.Sleep(d.delay)
+	if d.delay > 0 {
+		time.Sleep(d.delay)
+	}
 }
 
 func (d *Device) sendFeature(payload []byte) error {
-	// FF01/01 report ID 7 has Report Count 255. Pad/truncate to that size.
+	if d.tr == nil {
+		return fmt.Errorf("device closed")
+	}
 	data := make([]byte, FeatureReportDataSize)
 	copy(data, payload)
 	buf := make([]byte, 1+FeatureReportDataSize)
 	buf[0] = d.reportID
 	copy(buf[1:], data)
-	_, err := d.dev.SendFeatureReport(buf)
-	return err
+	return d.tr.SendFeature(buf)
+}
+
+func (d *Device) getFeature(size int) ([]byte, error) {
+	if d.tr == nil {
+		return nil, fmt.Errorf("device closed")
+	}
+	return d.tr.GetFeature(d.reportID, size)
 }
 
 // sendOutput tries an HID output report. Web Lab CommonKeyboard uses sendReport(FeatureId, AA…).
@@ -152,16 +166,11 @@ func (d *Device) sendOutput(payload []byte) error {
 	}
 	var last error
 	for _, buf := range candidates {
-		_, err := d.dev.SendOutputReport(buf)
-		if err == nil {
+		if err := d.tr.SendOutput(buf); err == nil {
 			return nil
+		} else {
+			last = err
 		}
-		last = err
-		_, err = d.dev.Write(buf)
-		if err == nil {
-			return nil
-		}
-		last = err
 	}
 	return last
 }
@@ -174,8 +183,7 @@ func (d *Device) sendFramed(body []byte) error {
 	return d.sendFeature(body)
 }
 
-// StartSetting sends a framed 0xAA command (CommonKeyboard StartSetting2Device).
-func (d *Device) StartSetting(cmd byte, length uint16, address uint16, payload []byte) error {
+func (d *Device) startSetting(cmd byte, length uint16, address uint16, payload []byte) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.startSettingLocked(cmd, length, address, payload)
@@ -202,8 +210,7 @@ func (d *Device) startSettingLocked(cmd byte, length uint16, address uint16, pay
 	return nil
 }
 
-// FinishSetting sends Web Lab FinishSetting2Device (AA 02 …) via feature report.
-func (d *Device) FinishSetting() error {
+func (d *Device) finishSetting() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	body := make([]byte, ReportSize)
@@ -216,22 +223,36 @@ func (d *Device) FinishSetting() error {
 	return nil
 }
 
-// BeginWrite starts a bulk write session (command 48).
-func (d *Device) BeginWrite() error {
-	return d.StartSetting(CmdBeginWrite, PayloadMax, 0, nil)
+// writeSession sends data in 56-byte chunks under a begin/end write session.
+func (d *Device) writeSession(cmd byte, data []byte) error {
+	return d.writeSessionLocked(cmd, nil, 0, data)
 }
 
-// EndWrite ends a bulk write session (command 49).
-func (d *Device) EndWrite() error {
-	return d.StartSetting(CmdEndWrite, PayloadMax, 0, nil)
+// writeSessionWithHeader sends an optional header at address 0, then data starting at dataBase.
+func (d *Device) writeSessionWithHeader(cmd byte, header []byte, dataBase uint16, data []byte) error {
+	return d.writeSessionLocked(cmd, header, dataBase, data)
 }
 
-// WriteChunks sends payload in 56-byte chunks with the given command.
-func (d *Device) WriteChunks(cmd byte, data []byte) error {
+func (d *Device) writeSessionLocked(cmd byte, header []byte, dataBase uint16, data []byte) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err := d.startSettingLocked(CmdBeginWrite, PayloadMax, 0, nil); err != nil {
 		return err
+	}
+	end := func() error {
+		return d.startSettingLocked(CmdEndWrite, PayloadMax, 0, nil)
+	}
+	if len(header) > 0 {
+		chunk := make([]byte, PayloadMax)
+		n := len(header)
+		if n > PayloadMax {
+			n = PayloadMax
+		}
+		copy(chunk, header[:n])
+		if err := d.startSettingLocked(cmd, uint16(n), 0, chunk); err != nil {
+			_ = end()
+			return err
+		}
 	}
 	for off := 0; off < len(data); {
 		n := PayloadMax
@@ -240,16 +261,16 @@ func (d *Device) WriteChunks(cmd byte, data []byte) error {
 		}
 		chunk := make([]byte, PayloadMax)
 		copy(chunk, data[off:off+n])
-		if err := d.startSettingLocked(cmd, uint16(n), uint16(off), chunk); err != nil {
+		if err := d.startSettingLocked(cmd, uint16(n), dataBase+uint16(off), chunk); err != nil {
+			_ = end()
 			return err
 		}
 		off += n
 	}
-	return d.startSettingLocked(CmdEndWrite, PayloadMax, 0, nil)
+	return end()
 }
 
-// SendRawFeature sends an arbitrary feature payload (without adding 0xAA framing).
-func (d *Device) SendRawFeature(payload []byte) error {
+func (d *Device) sendRawFeature(payload []byte) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err := d.sendFeature(payload); err != nil {

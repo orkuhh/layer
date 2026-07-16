@@ -1,21 +1,31 @@
 package hidkb
 
-import "fmt"
+import (
+	"fmt"
 
-// applyLightingGsky uses the FeatureId=7 Gsky profile-buffer lighting path
+	"github.com/orkuhh/layer/internal/keymap"
+)
+
+// applyLightingGsky patches the FeatureId=7 GSKY profile buffer and writes it back
 // (StyleName GK843WIRELESSUS — Onionite).
 func (d *Device) applyLightingGsky(l Lighting) error {
-	e, ok := effectByID(l.EffectID)
+	e, ok := effectBySlug(l.Mode)
 	if !ok {
-		return errUnknownEffect(l.EffectID)
+		return errUnknownMode(l.Mode)
 	}
 	prof, err := d.GetProfileData(0)
 	if err != nil {
 		return err
 	}
+	buf := patchGskyLighting(prof, e, l)
+	if err := d.sendRawFeature(buf); err != nil {
+		return fmt.Errorf("gsky lighting: %w", err)
+	}
+	return nil
+}
+
+func patchGskyLighting(prof []byte, e Effect, l Lighting) []byte {
 	buf := make([]byte, FeatureReportDataSize)
-	// Web Lab: for (U=1; U<W.length; U++) Buffer[U-1]=W[U]
-	// GetProfileData already strips the report ID, so prof[0] is Web Lab W[1].
 	copy(buf, prof)
 	// Drop getProfleData command echo (130, profile) so it is not left in the lighting buffer.
 	if len(buf) > 2 && buf[1] == 130 {
@@ -62,8 +72,7 @@ func (d *Device) applyLightingGsky(l Lighting) error {
 		buf[dirByte] = dir
 	}
 	if 82 < len(buf) {
-		// Web Lab: Buffer[82] = (value==7 Breathing) ? 0 : 8
-		if l.EffectID == 7 {
+		if e.Slug == "breathing" {
 			buf[82] = 0
 		} else {
 			buf[82] = 8
@@ -94,13 +103,48 @@ func (d *Device) applyLightingGsky(l Lighting) error {
 			buf[74+i] = c[2]
 		}
 	}
-	if err := d.SendRawFeature(buf); err != nil {
-		return fmt.Errorf("gsky lighting: %w", err)
-	}
-	return nil
+	return buf
 }
 
-// ApplyLightingGsky is the exported Gsky-only lighting path.
-func (d *Device) ApplyLightingGsky(l Lighting) error {
-	return d.applyLightingGsky(l)
+func (d *Device) applyCustomLighting(l Lighting) error {
+	mode := l
+	mode.Mode = "custom"
+	if err := d.applyLightingGsky(mode); err != nil {
+		return err
+	}
+	return d.applyCustomColors(l.CustomIndex, l.KeyMappingColor)
+}
+
+func (d *Device) applyCustomColors(slot int, colors []KeyColor) error {
+	if slot < 0 || slot > 4 {
+		return fmt.Errorf("custom slot must be 0..4")
+	}
+	planes := make([]byte, 512)
+	for _, kc := range colors {
+		idx := keymap.IndexOf(kc.Code)
+		if idx < 0 || idx >= 96 {
+			continue
+		}
+		planes[idx] = kc.Color[0]
+		planes[96+idx] = kc.Color[1]
+		planes[192+idx] = kc.Color[2]
+	}
+	profile := byte(1)
+	for part := 0; part < 2; part++ {
+		buf := make([]byte, 256)
+		buf[0] = 10
+		buf[1] = profile
+		buf[2] = byte(slot + 1)
+		buf[3] = byte(part + 1)
+		off := part * 96 * 2
+		for i := 0; i < 192; i++ {
+			if off+i < len(planes) {
+				buf[7+i] = planes[off+i]
+			}
+		}
+		if err := d.sendRawFeature(buf); err != nil {
+			return err
+		}
+	}
+	return nil
 }

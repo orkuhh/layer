@@ -16,11 +16,11 @@ func (d *Device) PollSnapTapStatus(timeout time.Duration) (SnapTapStatusReport, 
 	var zero SnapTapStatusReport
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	buf := make([]byte, 64)
-	n, err := d.dev.ReadWithTimeout(buf, timeout)
+	buf, err := d.tr.Read(timeout)
 	if err != nil {
 		return zero, err
 	}
+	n := len(buf)
 	if n < 3 {
 		return zero, fmt.Errorf("short input report")
 	}
@@ -35,7 +35,7 @@ func (d *Device) PollSnapTapStatus(timeout time.Duration) (SnapTapStatusReport, 
 	if off+3 < n {
 		flag = buf[off+3]
 	}
-	return SnapTapStatusReport{Flag: flag, Raw: append([]byte{}, buf[:n]...)}, nil
+	return SnapTapStatusReport{Flag: flag, Raw: append([]byte{}, buf...)}, nil
 }
 
 // ApplySnapTapPairs is a convenience wrapper that rewrites the base matrix with Snap Tap pairs.

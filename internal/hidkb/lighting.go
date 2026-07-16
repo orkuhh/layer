@@ -70,8 +70,9 @@ func OnioniteEffects() []Effect {
 }
 
 // Lighting is the ApplyLighting parameter set.
+// Mode is an effect slug (e.g. "solid", "wave", "off", "custom").
 type Lighting struct {
-	EffectID        int
+	Mode            string
 	Brightness      int // 0-100
 	Rate            int // 0-100
 	Angle           int // direction index when DirType set
@@ -106,8 +107,8 @@ func Scale01to5(pct int) byte {
 	return byte(v)
 }
 
-func errUnknownEffect(id int) error {
-	return fmt.Errorf("unknown lighting effect id: %d", id)
+func errUnknownMode(mode string) error {
+	return fmt.Errorf("unknown lighting mode %q", mode)
 }
 
 // FeatureReportDataSize is the HID report count for FF01/01 report ID 7.
@@ -115,13 +116,15 @@ const FeatureReportDataSize = 255
 
 // ApplyLighting sends lighting via the GSKY FeatureId=7 profile-buffer path.
 func (d *Device) ApplyLighting(l Lighting) error {
-	if l.EffectID == 19 && len(l.KeyMappingColor) > 0 {
-		return d.ApplyCustomLighting(l)
+	if l.Mode == "" {
+		l.Mode = "solid"
 	}
-	if l.EffectID == 20 {
-		// Off: set Solid slot with zero brightness via Gsky buffer.
+	if l.Mode == "custom" && len(l.KeyMappingColor) > 0 {
+		return d.applyCustomLighting(l)
+	}
+	if l.Mode == "off" {
 		return d.applyLightingGsky(Lighting{
-			EffectID: 8, Brightness: 0, Rate: 100, Color: l.Color,
+			Mode: "solid", Brightness: 0, Rate: 100, Color: l.Color,
 		})
 	}
 	return d.applyLightingGsky(l)
@@ -137,44 +140,37 @@ func (d *Device) GetLighting() (Lighting, error) {
 	if len(prof) < 90 {
 		return zero, fmt.Errorf("profile data too short")
 	}
-	// After report ID strip in GetProfileData, byte0 may be mode; byte8 is HidEffectID.
 	hidID := byte(0)
 	if len(prof) > 8 {
 		hidID = prof[8]
-	}
-	effID := 8
-	for _, e := range Effects {
-		if e.HidEffectID == hidID && e.EffectID != 20 {
-			effID = e.EffectID
-			break
-		}
 	}
 	col := [3]byte{}
 	if len(prof) > 74 {
 		col = [3]byte{prof[58], prof[66], prof[74]}
 	}
+	// Fresh / unread profile buffers are all zeros and map HID id 0 → "wave".
+	if hidID == 0 && col == [3]byte{} && prof[0] == 0 {
+		return zero, fmt.Errorf("no lighting data in profile buffer")
+	}
+	mode := "solid"
+	for _, e := range Effects {
+		if e.HidEffectID == hidID && e.Slug != "off" {
+			mode = e.Slug
+			break
+		}
+	}
 	return Lighting{
-		EffectID:   effID,
+		Mode:       mode,
 		Brightness: 100,
 		Rate:       100,
 		Color:      col,
 	}, nil
 }
 
-// ApplyCustomLighting switches to Custom mode then uploads per-key RGB planes.
-func (d *Device) ApplyCustomLighting(l Lighting) error {
-	mode := l
-	mode.EffectID = 19
-	if err := d.applyLightingGsky(mode); err != nil {
-		return err
-	}
-	return d.ApplyCustomColors(l.CustomIndex, l.KeyMappingColor, nil)
-}
-
 // SetSolid sets a solid RGB color at the given brightness percent.
 func (d *Device) SetSolid(r, g, b byte, brightness int) error {
 	return d.ApplyLighting(Lighting{
-		EffectID:   8,
+		Mode:       "solid",
 		Brightness: brightness,
 		Rate:       100,
 		Color:      [3]byte{r, g, b},
@@ -184,7 +180,7 @@ func (d *Device) SetSolid(r, g, b byte, brightness int) error {
 // SetOff turns lighting off.
 func (d *Device) SetOff() error {
 	return d.ApplyLighting(Lighting{
-		EffectID:   20,
+		Mode:       "off",
 		Brightness: 0,
 		Rate:       100,
 	})

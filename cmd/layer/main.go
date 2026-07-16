@@ -4,11 +4,11 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
-	"image/color"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/orkuhh/layer/internal/control"
 	"github.com/orkuhh/layer/internal/hidkb"
 	"github.com/orkuhh/layer/internal/ui"
 )
@@ -62,12 +62,12 @@ func runCLI(args []string) error {
 		}
 		return dev.ProbeSolid()
 	case "off":
-		dev, err := hidkb.OpenControl()
-		if err != nil {
+		s := control.New(control.DefaultOpener())
+		if err := s.Connect(); err != nil {
 			return err
 		}
-		defer dev.Close()
-		return dev.SetOff()
+		defer s.Disconnect()
+		return s.SetOff()
 	case "lighting":
 		fs := flag.NewFlagSet("lighting", flag.ExitOnError)
 		mode := fs.String("mode", "solid", "effect slug")
@@ -79,21 +79,13 @@ func runCLI(args []string) error {
 		if err != nil {
 			return err
 		}
-		effID := 8
-		for _, e := range hidkb.OnioniteEffects() {
-			if e.Slug == *mode {
-				effID = e.EffectID
-				break
-			}
-		}
-		dev, err := hidkb.OpenControl()
-		if err != nil {
+		s := control.New(control.DefaultOpener())
+		if err := s.Connect(); err != nil {
 			return err
 		}
-		defer dev.Close()
-		return dev.ApplyLighting(hidkb.Lighting{
-			EffectID: effID, Brightness: *bri, Rate: *rate, Color: [3]byte{r, g, b},
-		})
+		defer s.Disconnect()
+		s.SetLightingBySlug(*mode, [3]byte{r, g, b}, *bri, *rate)
+		return s.ApplyLighting()
 	case "profile":
 		if len(args) < 2 {
 			return fmt.Errorf("usage: layer profile <0|1|2>")
@@ -102,20 +94,19 @@ func runCLI(args []string) error {
 		if err != nil {
 			return err
 		}
-		dev, err := hidkb.OpenControl()
-		if err != nil {
+		s := control.New(control.DefaultOpener())
+		if err := s.Connect(); err != nil {
 			return err
 		}
-		defer dev.Close()
-		return dev.ChangeProfile(hidkb.ProfileIndex(n))
+		defer s.Disconnect()
+		return s.ChangeProfile(hidkb.ProfileIndex(n))
 	case "tft-solid":
-		dev, err := hidkb.OpenControl()
-		if err != nil {
+		s := control.New(control.DefaultOpener())
+		if err := s.Connect(); err != nil {
 			return err
 		}
-		defer dev.Close()
-		frame := hidkb.SolidTFT(color.RGBA{R: 255, G: 80, B: 40, A: 255})
-		return dev.ApplyTFTFrame(0, frame)
+		defer s.Disconnect()
+		return s.UploadSolidTFT()
 	default:
 		printHelp()
 		return fmt.Errorf("unknown command %q", args[0])

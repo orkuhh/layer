@@ -38,9 +38,9 @@ func (p *colorPicker) rgb() [3]byte {
 }
 
 func (p *colorPicker) layout(gtx layout.Context, th *material.Theme) layout.Dimensions {
-	sq := gtx.Dp(unit.Dp(200))
-	sh := gtx.Dp(unit.Dp(22))
-	sw := gtx.Dp(unit.Dp(64))
+	sq := gtx.Dp(unit.Dp(132))
+	sh := gtx.Dp(unit.Dp(18))
+	sw := gtx.Dp(unit.Dp(48))
 
 	// Keep hue slider in sync when dragging the strip/square.
 	if !p.hueSlide.Dragging() {
@@ -66,7 +66,7 @@ func (p *colorPicker) layout(gtx layout.Context, th *material.Theme) layout.Dime
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							c := p.rgb()
 							l := material.Body2(th, fmt.Sprintf("#%02X%02X%02X", c[0], c[1], c[2]))
-							l.Color = color.NRGBA{R: 0xC9, G: 0xC3, B: 0xB8, A: 255}
+							l.Color = colors.muted
 							return l.Layout(gtx)
 						}),
 					)
@@ -82,7 +82,9 @@ func (p *colorPicker) layout(gtx layout.Context, th *material.Theme) layout.Dime
 			gtx.Constraints.Min.X = sq
 			gtx.Constraints.Max.X = sq
 			before := p.hueSlide.Value
-			dims := material.Slider(th, &p.hueSlide).Layout(gtx)
+			style := material.Slider(th, &p.hueSlide)
+			style.Color = colors.accent
+			dims := style.Layout(gtx)
 			if p.hueSlide.Value != before {
 				p.hue = clamp01(p.hueSlide.Value)
 				if p.sat < 0.15 {
@@ -94,7 +96,7 @@ func (p *colorPicker) layout(gtx layout.Context, th *material.Theme) layout.Dime
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := material.Caption(th, "Hue")
-			l.Color = color.NRGBA{R: 0x9A, G: 0x94, B: 0x8A, A: 255}
+			l.Color = colors.subtle
 			return l.Layout(gtx)
 		}),
 	)
@@ -256,9 +258,9 @@ func rgbToHSV(r, g, b byte) (h, s, v float32) {
 			h += 1
 		}
 	case gf:
-		h = float32(((bf - rf) / d + 2) / 6)
+		h = float32(((bf-rf)/d + 2) / 6)
 	default:
-		h = float32(((rf - gf) / d + 4) / 6)
+		h = float32(((rf-gf)/d + 4) / 6)
 	}
 	return
 }
